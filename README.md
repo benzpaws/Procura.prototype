@@ -1,56 +1,66 @@
-# Procura — mobile-first procurement prototype
+# Procura V2 — cloud-connected procurement prototype
 
-A dependency-free, installable progressive web app for testing a general procurement service, serving individuals and businesses. **Procura** is a temporary working name.
+Keep the existing public V1 online until this V2 has been configured and tested. V2 uses Supabase for account access, shared requests and server-side permissions; your private Google Sheet receives an audit row and Gmail notification for each new request. No actual payment processing.
 
-## Publish on GitHub Pages
+## 1 — Create Supabase (do this first)
 
-1. Unzip the ZIP file. Open the extracted folder.
-2. Create a GitHub repository (for example, `procura-prototype`). For standard free GitHub Pages hosting, choose a public repository. Do not include any confidential data.
-3. Upload **all files and folders inside the extracted folder**, including `index.html`, `style.css`, `app.js`, `model.js`, `manifest.webmanifest`, `sw.js` and `icons/`, into the repository root. Keep the file names unchanged. The `.nojekyll` file is included if uploading with Git; the app can also work without it.
-4. Open the repo's **Settings → Pages**. Under Build and deployment, select **Deploy from a branch**, choose **main** (or the branch where you uploaded the files) and **/ (root)**, then Save.
-5. After deployment, open the GitHub Pages URL displayed in Settings → Pages on your phone.
-6. On iPhone, open it in Safari, tap Share → Add to Home Screen. On Android, open in Chrome and use the install/add-to-home-screen menu if available.
+1. Go to https://supabase.com/dashboard and create a project in your account. Keep the database password private.
+2. In SQL Editor create a new query, paste the ENTIRE contents of `backend/01-schema.sql`, and click Run. Use a **new project** only; this schema is a fresh installation, not a migration.
+3. In Authentication → Providers / Sign In methods enable the Email provider and confirmation. For public registration beyond testing, configure your own SMTP provider; Supabase's default email service may only send to project-team addresses and is rate-limited.
+4. In Authentication → URL Configuration set Site URL to your published buyer URL (currently https://benzpaws.github.io/Procura.prototype/). Add the exact redirect URLs:
+   - https://benzpaws.github.io/Procura.prototype/
+   - https://benzpaws.github.io/Procura.prototype/admin.html
+   - for local testing only: http://localhost:4173/ and http://localhost:4173/admin.html (remove these after testing).
+5. Create your owner account in Authentication → Users → Add user: **brandwisepro@gmail.com**. Set a strong unique password privately and confirm the email. Do not send passwords to ChatGPT or place them in any repository.
+6. In SQL Editor paste and run `backend/02-owner.sql`. Ensure the returned admin list contains exactly your account. This allowlist uses the verified user's UUID, not a frontend email comparison.
+7. In project Connect / Settings → API Keys copy the Project URL and **publishable** key (or legacy **anon** key). In `config.js`, replace only the two placeholder values. NEVER use the service_role/secret key in GitHub or Google. The frontend relies on database RLS to secure its public key.
 
-No build step, API key, package install, or backend is needed to host this demo. GitHub Pages is static hosting; it cannot run a private database or secure payment backend.
+## 2 — Publish V2 (after setting the config)
 
-## Local testing
+For a safe test, create a separate GitHub Pages repository and add that exact URL and admin URL to Supabase's Redirect URLs first. Or preserve a backup/tag of V1 before replacing the root files of your existing repo.
 
-Use a local web server (ES modules and offline functionality require a web origin, so don't simply double-click index.html).
-```sh
-python3 -m http.server 4173
-```
-Open http://localhost:4173 in the browser.
+Upload these frontend files to the chosen repository root: index.html, admin.html, app.js, cloud.js, config.js, model.js, style.css, sw.js, manifest.webmanifest, icons/ and .nojekyll. Backend scripts are setup files, NOT deployed endpoints. They contain no credentials; you can keep them private and need not upload them.
 
-For domain tests (Node.js 18+):
-```sh
-npm test
-```
+In repository Settings → Pages, deploy from main / root. Once deployed, the buyer app is https://benzpaws.github.io/Procura.prototype/ and your private owner interface is https://benzpaws.github.io/Procura.prototype/admin.html if you replaced the original site. Otherwise use your new test URL. Update URLs in the email script if you choose a new URL.
 
-## Try the complete demo
+Open the admin URL, sign in with your owner account and enroll an authenticator (scan the QR or manually enter its secret). Enter the current 6-digit code. Store your authenticator backup safely; do not share the QR/key. Customers cannot access admin data even if they know the URL. Server-side access requires the administrator UUID AND an aal2 token. No Switch to admin button.
 
-1. Start in the buyer workspace. Create a new request using fictional information.
-2. Switch to Admin from the top bar. Open that request, then start sourcing and publish a supplier quotation. You can add multiple quotations.
-3. Switch to Buyer, open Requests, select the quotation and accept it. Simulate protected payment.
-4. Switch to Admin, open the request, record a shipment with carrier and tracking reference, then mark it delivered.
-5. Switch to Buyer and confirm receipt to simulate release of funds.
-6. Alternatively, after simulated payment, report a dispute. In Admin, resolve it by a simulated refund.
-7. Try the Plans tab ($99, $199, $500 / month or one-time tiered service). In Account, you can set up an individual/business demo profile or reset data.
+## 3 — Google Sheets + Gmail notification setup
 
-Both demo workspaces share the data in the **same browser**. Refreshing retains changes using localStorage. Switching workspaces is intentionally unrestricted for the prototype. On a second browser or device, data is independent.
+1. Log in to your Google account and create a PRIVATE [Google Sheet](https://sheets.new). Do not make it public or share it with customers. Name it Procura Requests. Copy its spreadsheet ID from the URL between /d/ and /edit.
+2. In Supabase SQL Editor run `backend/03-mail-secret.sql` ONCE. Copy the returned random **worker_secret** directly into Google Script Properties. It is a private, narrow-scope secret. Running this script again rotates it and invalidates the old worker.
+3. In your Google Sheet open Extensions → Apps Script. Replace Code.gs with the contents of `backend/Google-Apps-Script.gs`.
+4. Open Apps Script Project Settings → Script Properties and add these exact pairs:
+   - SUPABASE_URL — the project URL.
+   - SUPABASE_PUBLISHABLE_KEY — the public publishable/anon key.
+   - MAIL_WORKER_SECRET — the secret from step 2 (not the service-role key).
+   - SPREADSHEET_ID — the private spreadsheet ID from step 1.
+5. Save. Select function `installProcuraTrigger` and click Run. Authorize access to the private sheet, outgoing email and external HTTPS requests in your own Google account. The script does NOT need deployment as a public web app.
+6. Select and run `pollProcuraRequests` once to check connectivity. It runs every five minutes thereafter (trigger timing is approximate). Every new request generates a durable database job; the script logs it once to the private sheet and sends a notification to brandwisepro@gmail.com. The admin Settings page displays queue status. Failed jobs retry with an interval and can be manually requeued; Apps Script quota and trigger delays apply. In a crash between sending and recording, duplicate notification emails are possible; request ID is the deduplication reference.
 
-## Before commercial launch — not production-ready
+No mail is sent until Google authorization and trigger are configured. The script sends from the Google account that authorizes it. Do not put the mail secret or server keys in GitHub; do not share Script Properties.
 
-- No real authentication, identity verification, role enforcement, secure database or multi-user synchronization.
-- No money movement, third-party payment/escrow system, real refund/charge, subscription billing, or automatic release of funds. All financial actions are labelled as simulations.
-- No actual supplier verification, live carrier tracking, automatic sourcing, or messaging network. Tracking links and messages are entered manually.
-- One-time fee tiers and request limits are illustrative. Final legal terms, taxes, customs, fee structure, prohibited-goods policy and dispute process need validation.
-- Do not enter real payment details or confidential personal or business information.
-- Production requires a server with enforced roles, secure authentication, audit-log and database, supplier verification, licensed payment/conditional payout partner, webhooks, tax/logistics integrations, data-protection controls, security and compliance review. A regular company bank account is not an escrow account.
+## 4 — Acceptance test before going live
 
-## Files
+- Confirm you can sign in to admin and complete authenticator verification.
+- Use a different confirmed customer email in a separate browser/private window. Register, confirm email, sign in and submit a fictional request.
+- On your administrator device, click Refresh. You should see the new request and buyer information.
+- Poll the Google worker manually or wait around five minutes, and confirm both the private sheet row and notification email. Check Settings → Email queue for sent/failed state.
+- Send a quote; switch to the customer device, refresh, approve quote, simulate payment, record shipment in admin, mark delivered and simulate release in customer app.
+- Test customer A cannot read customer B's requests, cannot use admin RPCs, and cannot access admin with password alone. See `tests/security-checks.md`.
+- Modify settings in admin, then refresh customer app. Check prices, fees, announcement and category changes.
+- Test the iPhone Safari layout and home-screen installation. V2 requires internet. If an older service worker serves V1, reload or remove and re-add the installed app after deployment.
+- Test signup, email confirmation, reset, logout, amount validation, notification retry and app refresh before any pilot.
 
-- index.html, style.css — responsive interface
-- app.js — interactive views and state persistence
-- model.js — request lifecycle, quotation totals, mock payment state, demo data
-- manifest.webmanifest, sw.js, icons/ — PWA install metadata, offline shell
-- tests/model.test.js — lifecycle and fee tests
+## What V2 does and does not do
+
+- Shared persistent database, separate account types, owner-only admin plus TOTP MFA, server-controlled actions and row visibility.
+- Change brand name, announcement, category list, open/paused request intake, demo pricing, active request limits and suggested sourcing fee tiers. Manage supplier records, customer profiles/demo plan assignment, requests, quotes, simulated transactions and messages.
+- Email and Sheet polling through a narrow secret-protected queue. Not true real-time push. Refresh to retrieve new records. New requests are stored even if mail fails.
+- **No real escrow, live billing, money movement, shipment API, customer confirmation emails beyond auth or production-grade fraud controls.** No reference image upload in V2 until private object storage and access policies are implemented; reference links remain supported.
+- No public demo admin switch. V1 browser-local records are not migrated. No account credentials included. Public sign-up requires verified email, and the test email delivery service may have restrictions.
+- This is an integration starter, not a completed security audit. Enforce rate limits, use a dedicated SMTP sender, establish privacy/retention practices, test RLS using two distinct customer accounts, and review operational compliance before real customers. Admin password reset and MFA recovery should be tested with owner-controlled backup procedures.
+- Google MailApp daily quotas and time-driven trigger limits apply. Commercial payment integrations would need licensed providers and a server-side payment ledger.
+
+## Checks included
+`npm test` exercises V1-compatible pure workflow calculations only; SQL integration and real Google mail must be tested with the user's configured project. JS syntax and package structure are verified independently.
